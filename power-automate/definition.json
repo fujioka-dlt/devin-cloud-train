@@ -1,0 +1,143 @@
+{
+  "name": "00000000-0000-0000-0000-000000000001",
+  "id": "/providers/Microsoft.Flow/flows/00000000-0000-0000-0000-000000000001",
+  "type": "Microsoft.Flow/flows",
+  "properties": {
+    "apiId": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+    "displayName": "Azure OpenAI チャットボット (HTTP トリガー)",
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Http",
+          "inputs": {
+            "method": "POST",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "description": "ユーザーからのチャットメッセージ"
+                },
+                "system_prompt": {
+                  "type": "string",
+                  "description": "任意のシステムプロンプト（省略時は既定値を使用）"
+                }
+              },
+              "required": [
+                "message"
+              ]
+            }
+          }
+        }
+      },
+      "actions": {
+        "Compose_System_Prompt": {
+          "runAfter": {},
+          "type": "Compose",
+          "inputs": "@coalesce(triggerBody()?['system_prompt'], 'あなたは親切で簡潔に回答する日本語のアシスタントです。')"
+        },
+        "HTTP": {
+          "runAfter": {
+            "Compose_System_Prompt": [
+              "Succeeded"
+            ]
+          },
+          "type": "Http",
+          "inputs": {
+            "method": "POST",
+            "uri": "https://<AZURE_OPENAI_RESOURCE_NAME>.openai.azure.com/openai/deployments/<AZURE_OPENAI_DEPLOYMENT_NAME>/chat/completions?api-version=2024-06-01",
+            "headers": {
+              "Content-Type": "application/json",
+              "api-key": "<AZURE_OPENAI_API_KEY>"
+            },
+            "body": {
+              "messages": [
+                {
+                  "role": "system",
+                  "content": "@{outputs('Compose_System_Prompt')}"
+                },
+                {
+                  "role": "user",
+                  "content": "@{triggerBody()?['message']}"
+                }
+              ],
+              "temperature": 0.7,
+              "max_tokens": 800
+            }
+          }
+        },
+        "Compose_Reply": {
+          "runAfter": {
+            "HTTP": [
+              "Succeeded"
+            ]
+          },
+          "type": "Compose",
+          "inputs": "@coalesce(body('HTTP')?['choices']?[0]?['message']?['content'], '応答を生成できませんでした。')"
+        },
+        "Response": {
+          "runAfter": {
+            "Compose_Reply": [
+              "Succeeded"
+            ]
+          },
+          "kind": "Http",
+          "type": "Response",
+          "inputs": {
+            "statusCode": 200,
+            "headers": {
+              "Content-Type": "application/json; charset=utf-8"
+            },
+            "body": {
+              "reply": "@{outputs('Compose_Reply')}",
+              "model": "@{coalesce(body('HTTP')?['model'], '<AZURE_OPENAI_DEPLOYMENT_NAME>')}",
+              "usage": "@body('HTTP')?['usage']"
+            }
+          }
+        },
+        "Response_Error": {
+          "runAfter": {
+            "HTTP": [
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "kind": "Http",
+          "type": "Response",
+          "inputs": {
+            "statusCode": 502,
+            "headers": {
+              "Content-Type": "application/json; charset=utf-8"
+            },
+            "body": {
+              "error": "Azure OpenAI 呼び出しに失敗しました。",
+              "details": "@body('HTTP')"
+            }
+          }
+        }
+      },
+      "outputs": {}
+    },
+    "connectionReferences": {
+      "shared_azureopenai": {
+        "connectionName": "<CONNECTION_NAME_AZURE_OPENAI>",
+        "source": "Embedded",
+        "id": "/providers/Microsoft.PowerApps/apis/shared_azureopenai",
+        "tier": "NotSpecified"
+      }
+    }
+  }
+}
